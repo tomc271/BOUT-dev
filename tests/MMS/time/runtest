@@ -5,42 +5,46 @@
 # Tests a range of different schemes
 #
 
-from __future__ import division
-from __future__ import print_function
-from builtins import str
+import sys
 
-from boututils.run_wrapper import shell, build_and_log, launch_safe
 from boutdata.collect import collect
+from boututils.run_wrapper import build_and_log, launch_safe, shell
+from numpy import abs, array, log, max, mean, sqrt
+
+try:
+    # Use Figure directly rather than pyplot, so plotting doesn't
+    # depend on the current (possibly interactive) backend
+    from matplotlib.figure import Figure
+except ImportError:
+    Figure = None
 
 # requires: all_tests
 
 verbose = False
 
-from numpy import sqrt, max, abs, mean, array, log, pi
-
-from os.path import join
-
-import sys
-
-try:
-    import matplotlib.pyplot as plt
-except:
-    plt = None
-
-
 build_and_log("MMS time integration test")
 
-# List of options to be passed for each test
+# List of options to be passed for each test. Timesteps must be fixed
+# to measure the convergence order, so turn off adaptive timestepping
+# for the solvers that have it (other solvers would reject the option
+# as unused)
 if "only_petsc" in sys.argv:
     # this requires petsc:
-    options = [("solver:type=imexbdf2 -snes_mf", "IMEX-BDF2", "-+", 2)]
+    options = [
+        (
+            "solver:type=imexbdf2 solver:adaptive=false solver:matrix_free=true",
+            "IMEX-BDF2",
+            "-+",
+            2,
+        )
+    ]
 else:
     options = [
         ("solver:type=euler", "Euler", "-^", 1),
         ("solver:type=rk3ssp", "RK3-SSP", "-s", 3),
-        ("solver:type=rk4", "RK4", "-o", 4),
-        ("solver:type=rkgeneric", "RK-generic", "-o", 4),
-        ("solver:type=splitrk", "SplitRK", "-x", 2),
+        ("solver:type=rk4 solver:adaptive=false", "RK4", "-o", 4),
+        ("solver:type=rkgeneric solver:adaptive=false", "RK-generic", "-o", 4),
+        ("solver:type=splitrk solver:adaptive=false", "SplitRK", "-x", 2),
     ]
 
 # Missing: cvode, ida, slepc, power, arkode, snes
@@ -60,7 +64,7 @@ for opts, label, sym, expected_order in options:
     error_inf = []  # The maximum error
 
     for nt in timesteps:
-        args = " solver:timestep=" + str(1.0 / nt) + " " + opts
+        args = f" solver:timestep={1.0 / nt} {opts}"
 
         if verbose:
             print("  Running with " + args)
@@ -74,9 +78,8 @@ for opts, label, sym, expected_order in options:
         s, out = launch_safe(cmd, nproc=nproc, pipe=True)
 
         # Save output to log file
-        f = open("run.log." + label + "." + str(nt), "w")
-        f.write(out)
-        f.close()
+        with open(f"run.log.{label}.{nt}", "w") as f:
+            f.write(out)
 
         # Collect data
         E_f = collect("E_f", tind=[1, 1], info=False, path="data")
@@ -88,7 +91,7 @@ for opts, label, sym, expected_order in options:
         error_inf.append(linf)
 
         if verbose:
-            print("  -> Error norm: l-2 %f l-inf %f" % (l2, linf))
+            print(f"  -> Error norm: l-2 {l2:f} l-inf {linf:f}")
 
     # Append to list of all results
     err_2_all.append((error_2, label, sym))
@@ -100,7 +103,7 @@ for opts, label, sym, expected_order in options:
     # Calculate convergence order
 
     order = log(error_2[-1] / error_2[-2]) / log(dt[-1] / dt[-2])
-    print("Convergence order = %f (expected: %f) %s" % (order, expected_order, label))
+    print(f"Convergence order = {order:f} (expected: {expected_order:f}) {label}")
 
     if expected_order - 0.2 < order < expected_order + 0.2:
         pass
@@ -108,52 +111,25 @@ for opts, label, sym, expected_order in options:
         success = False
         print(" -> FAILED")
 
-    # plot errors
-    if False:
-        plt.figure()
-
-        plt.plot(dt, error_2, "-o", label=r"$l^2$")
-        plt.plot(dt, error_inf, "-x", label=r"$l^\infty$")
-
-        plt.plot(
-            dt, error_2[-1] * (dt / dt[-1]) ** order, "--", label="Order %.1f" % (order)
-        )
-
-        plt.legend(loc="lower right")
-        plt.grid()
-
-        plt.yscale("log")
-        plt.xscale("log")
-
-        plt.xlabel(r"Time step $\delta t$")
-        plt.ylabel("Error norm")
-
-        # plt.savefig("norm.pdf")
-
-        plt.show()
-        plt.close()
-
-try:
+if Figure is not None:
     # Plot all results for comparison
-    plt.figure()
+    fig = Figure()
+    ax = fig.subplots()
     for e, label, sym in err_2_all:
-        plt.plot(dt, e, sym, label=label)
+        ax.plot(dt, e, sym, label=label)
 
-    plt.legend(loc="lower right")
-    plt.grid()
-    plt.yscale("log")
-    plt.xscale("log")
+    ax.legend(loc="lower right")
+    ax.grid()
+    ax.set_yscale("log")
+    ax.set_xscale("log")
 
-    plt.xlabel(r"Time step $\delta t$")
-    plt.ylabel(r"$l^2$ error norm")
-    plt.savefig("time_norm.pdf")
-    plt.close()
-except:
-    pass
+    ax.set_xlabel(r"Time step $\delta t$")
+    ax.set_ylabel(r"$l^2$ error norm")
+    fig.savefig("time_norm.pdf")
 
 if success:
     print(" => All tests passed")
-    exit(0)
+    sys.exit(0)
 else:
     print(" => Some failed tests")
-    exit(1)
+    sys.exit(1)
