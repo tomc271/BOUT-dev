@@ -12,7 +12,6 @@ nx = 1
 ny = 1
 
 [solver]
-adaptive = false
 mms = true
 output_step = 1
 
